@@ -20,7 +20,10 @@ env:
 jobs:
   build-portable:
     runs-on: windows-2022
-    timeout-minutes: 90
+    # Cold full-workspace Rust builds (90+ database drivers, MCP, Tauri) can
+    # exceed 90 minutes on a first run with an empty target cache, so allow a
+    # generous ceiling to avoid the job being cancelled mid-link.
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v5
 
