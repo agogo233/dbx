@@ -463,7 +463,7 @@ test("defaults update notifications to disabled", () => {
   assert.equal(normalizeEditorSettings({ autoUpdateApp: false }).autoUpdatePlugins, false);
 });
 
-test("centralized automatic updates default on while explicit category opt-outs are preserved", () => {
+test("centralized automatic updates default off while explicit category opt-outs are preserved", () => {
   const migrated = normalizeEditorSettings({ updateNotificationsEnabled: false } as any);
 
   assert.deepEqual(
