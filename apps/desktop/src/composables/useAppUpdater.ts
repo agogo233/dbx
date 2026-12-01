@@ -786,7 +786,7 @@ export function useAppUpdater(options: UseAppUpdaterOptions = {}) {
     if (!initialized) return;
     void (cancelOperation ?? Promise.resolve())
       .then(() => {
-        if (updateEntryVisible.value && !disposed) void checkUpdates({ silent: true });
+        if (updateEntryVisible.value && autoUpdateEnabled.value && !disposed) void checkUpdates({ silent: true });
       })
       .catch(fail);
   });
