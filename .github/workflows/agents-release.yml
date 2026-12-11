@@ -54,11 +54,11 @@ jobs:
             RELEASE_TAG="agents-v${NORMALIZED_VERSION}"
             # Manual runs have not created the release tag yet, so the newest
             # existing agents-v tag is the previous release.
-            PREV_TAG=$(git tag --sort=-creatordate | grep '^agents-v' | sed -n '1p')
+            PREV_TAG=$(git tag -l 'agents-v*' --sort=-creatordate | sed -n '1p')
           else
             RELEASE_TAG="${GITHUB_REF_NAME}"
             # On tag push the triggering tag is the tip; the second newest is previous.
-            PREV_TAG=$(git tag --sort=-creatordate | grep '^agents-v' | sed -n '2p')
+            PREV_TAG=$(git tag -l 'agents-v*' --sort=-creatordate | sed -n '2p')
           fi
           echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
           SKIP_BUMP=false
