@@ -21,13 +21,14 @@ describe("settings shared between workspaces", () => {
     const second = useSettingsStore(createPinia());
     await Promise.all([first.initEditorSettings(), second.initEditorSettings()]);
     mocks.save.mockResolvedValue(null);
-    await first.updateEditorSettingsAndPersist({ tabPlacement: "right", tabGroupRows: "two-row", tabGroupMode: "connection" });
-    expect(mocks.emit).toHaveBeenCalledWith("dbx:editor-settings-changed", expect.objectContaining({ tabPlacement: "right", tabGroupRows: "two-row" }));
+    await first.updateEditorSettingsAndPersist({ tabPlacement: "right", tabGroupRows: "two-row", tabGroupMode: "connection", connectionTabTitleFormat: "user-at-connection" });
+    expect(mocks.emit).toHaveBeenCalledWith("dbx:editor-settings-changed", expect.objectContaining({ tabPlacement: "right", tabGroupRows: "two-row", connectionTabTitleFormat: "user-at-connection" }));
     const snapshot = mocks.emit.mock.calls.find(([event]) => event === "dbx:editor-settings-changed")![1];
     second.applySharedEditorSettings(snapshot);
     expect(second.editorSettings.tabPlacement).toBe("right");
     expect(second.editorSettings.tabGroupRows).toBe("two-row");
     expect(second.editorSettings.tabGroupMode).toBe("connection");
+    expect(second.editorSettings.connectionTabTitleFormat).toBe("user-at-connection");
   });
 
   it("saves only locally changed fields and applies remote fonts and zoom without saving again", async () => {
@@ -63,6 +64,36 @@ describe("settings shared between workspaces", () => {
     expect(store.editorSettings.uiScale).toBe(1.5);
     release({});
     await save;
+  });
+
+  it("rolls back shared pending fields when an app update patch fails to save", async () => {
+    const store = useSettingsStore(createPinia());
+    await store.initEditorSettings();
+    mocks.save.mockRejectedValueOnce(new Error("disk full"));
+
+    await expect(store.updateEditorSettingsAndPersist({ autoUpdateApp: true })).rejects.toThrow("disk full");
+    expect(store.editorSettings).toMatchObject({ updateNotificationsEnabled: false, autoUpdateApp: false, autoDownloadUpdates: false });
+
+    const remote = { ...DEFAULT_EDITOR_SETTINGS, updateNotificationsEnabled: true, autoUpdateApp: true, autoDownloadUpdates: true };
+    store.applySharedEditorSettings(remote);
+    expect(store.editorSettings).toMatchObject({ updateNotificationsEnabled: true, autoUpdateApp: true, autoDownloadUpdates: true });
+
+    mocks.save.mockClear();
+    await store.updateEditorSettingsAndPersist({ fontSize: 18 });
+    expect(mocks.save.mock.calls.at(-1)?.[1]).toEqual({ fontSize: 18 });
+  });
+
+  it.each(["updateNotificationsEnabled", "autoUpdateApp", "autoDownloadUpdates"].flatMap((key) => [true, false].map((value) => ({ key, value }))))("syncs a single $key patch with value $value", async ({ key, value }) => {
+    const store = useSettingsStore(createPinia());
+    await store.initEditorSettings();
+    mocks.save.mockResolvedValueOnce(null);
+
+    await store.updateEditorSettingsAndPersist({ [key]: value } as Partial<typeof store.editorSettings>);
+
+    const expected = { updateNotificationsEnabled: value, autoUpdateApp: value, autoDownloadUpdates: value };
+    expect(mocks.save.mock.calls.at(-1)?.[1]).toEqual(expected);
+    const event = mocks.emit.mock.calls.find(([eventName]) => eventName === "dbx:editor-settings-changed");
+    expect(event?.[1]).toMatchObject(expected);
   });
 
   it("keeps a committed editor setting when the fallback notification fails", async () => {

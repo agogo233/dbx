@@ -12,6 +12,7 @@ import {
   DEFAULT_EDITOR_SETTINGS,
   EXECUTE_MODE_CURRENT_DEFAULT_VERSION,
   SIDEBAR_BROWSE_OBJECTS_MIGRATION_VERSION,
+  UPDATE_DISABLED_MIGRATION_VERSION,
   getAiProviderPreset,
   getAiProviderPresetId,
   normalizeAiConfig,
@@ -463,8 +464,15 @@ test("defaults update notifications to disabled", () => {
   assert.equal(normalizeEditorSettings({ autoUpdateApp: false }).autoUpdatePlugins, false);
 });
 
-test("centralized automatic updates default off while explicit category opt-outs are preserved", () => {
-  const migrated = normalizeEditorSettings({ updateNotificationsEnabled: false } as any);
+test("centralized automatic updates default off; pre-migration users are disabled and post-migration choices persist", () => {
+  const migrated = normalizeEditorSettings({
+    updateNotificationsEnabled: true,
+    autoUpdateApp: true,
+    autoUpdateDrivers: true,
+    autoUpdateJdbc: true,
+    autoUpdateMcp: true,
+    autoUpdatePlugins: true,
+  } as any);
 
   assert.deepEqual(
     {
@@ -478,6 +486,7 @@ test("centralized automatic updates default off while explicit category opt-outs
   );
 
   const explicitlyConfigured = normalizeEditorSettings({
+    updateDisabledMigrationVersion: UPDATE_DISABLED_MIGRATION_VERSION,
     updateNotificationsEnabled: false,
     autoUpdateApp: true,
     autoUpdateDrivers: false,
