@@ -3,6 +3,12 @@ name: Agents Release
 on:
   push:
     tags: ["agents-v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without the agents-v prefix, e.g. 0.5.33 (v0.5.33 is also accepted)"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -25,6 +31,7 @@ jobs:
       reuse_modules: ${{ steps.bump.outputs.reuse_modules }}
       build_jre: ${{ steps.bump.outputs.build_jre }}
       reuse_jre: ${{ steps.bump.outputs.reuse_jre }}
+      release_tag: ${{ steps.bump.outputs.release_tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -32,10 +39,28 @@ jobs:
       - name: Detect changes and bump versions
         id: bump
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           LEGACY_REPO="https://github.com/t8y2/dbx-agents.git"
           LEGACY_BASE_TAG="v0.2.33"
-          PREV_TAG=$(git tag --sort=-creatordate | grep '^agents-v' | sed -n '2p')
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            if [ -z "${INPUT_VERSION:-}" ]; then
+              echo "::error::workflow_dispatch requires the 'version' input"
+              exit 1
+            fi
+            NORMALIZED_VERSION="${INPUT_VERSION#agents-v}"
+            NORMALIZED_VERSION="${NORMALIZED_VERSION#v}"
+            RELEASE_TAG="agents-v${NORMALIZED_VERSION}"
+            # Manual runs have not created the release tag yet, so the newest
+            # existing agents-v tag is the previous release.
+            PREV_TAG=$(git tag --sort=-creatordate | grep '^agents-v' | sed -n '1p')
+          else
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+            # On tag push the triggering tag is the tip; the second newest is previous.
+            PREV_TAG=$(git tag --sort=-creatordate | grep '^agents-v' | sed -n '2p')
+          fi
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
           SKIP_BUMP=false
           MIGRATED_FIRST_RELEASE=false
           PREV_VERSIONS_FILE=""
@@ -1611,8 +1636,9 @@ jobs:
       - name: Generate agent-registry.json
         env:
           MODULE_VERSIONS: ${{ needs.bump-versions.outputs.versions }}
+          RELEASE_TAG: ${{ needs.bump-versions.outputs.release_tag }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
+          TAG="${RELEASE_TAG}"
           REPO="${GITHUB_REPOSITORY}"
           RELEASE_VERSION="${TAG#agents-v}"
           CURRENT_APP_VERSION=$(awk -F'"' '/^version = "/ { print $2; exit }' src-tauri/Cargo.toml)
@@ -2000,9 +2026,15 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
-          TAG_NAME: ${{ github.ref_name }}
+          TAG_NAME: ${{ needs.bump-versions.outputs.release_tag }}
         run: |
           set -euo pipefail
+          # Manual runs do not carry a pushed tag; create it at the built commit so
+          # the release and registry URLs point at an immutable versioned tag.
+          if ! git rev-parse -q --verify "refs/tags/${TAG_NAME}" >/dev/null; then
+            git tag "${TAG_NAME}" "$GITHUB_SHA"
+            git push origin "refs/tags/${TAG_NAME}"
+          fi
           # Idempotent release publish: create the release only when missing and
           # upload only assets it does not have yet, in small spaced batches.
           # Re-uploading the full set on every retry trips GitHub secondary
