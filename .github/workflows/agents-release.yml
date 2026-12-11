@@ -83,7 +83,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          token: ${{ secrets.MCP_RELEASE_TOKEN }}
+          token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Download agent version patch
         uses: actions/download-artifact@v4
@@ -1541,7 +1541,7 @@ jobs:
           sudo python3 .github/scripts/ci-install-system-deps.py --group packaging
       - name: Download and verify previous release artifacts
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
           PREV_TAG: ${{ needs.bump-versions.outputs.prev_tag }}
           PREV_VERSIONS: ${{ needs.bump-versions.outputs.prev_versions }}
           REUSE_MODULES: ${{ needs.bump-versions.outputs.reuse_modules }}
@@ -1565,22 +1565,9 @@ jobs:
     if: ${{ always() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest
     steps:
-      - name: Create DBX bot release token
-        id: release-token
-        uses: actions/create-github-app-token@v3
-        with:
-          app-id: ${{ vars.DBX_BOT_APP_ID }}
-          private-key: ${{ secrets.DBX_BOT_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: dbx
-          permission-contents: write
-          # Moving agents-latest across commits that modify workflow files
-          # requires the GitHub App's dedicated Workflows permission.
-          permission-workflows: write
-
       - uses: actions/checkout@v7
         with:
-          token: ${{ steps.release-token.outputs.token }}
+          token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
           fetch-depth: 0
       - uses: actions/setup-java@v6
         with:
@@ -1806,6 +1793,42 @@ jobs:
             "plugins/jdbc/dist/dbx-jdbc-plugin-${JDBC_VERSION}.zip" \
             "plugins/jdbc/dist/dbx-jdbc-plugin-${JDBC_VERSION}/bin/dbx-maven-resolver"
 
+      - name: Publish JDBC plugin to plugin-latest release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ASSET="plugins/jdbc/dist/dbx-jdbc-plugin-latest.zip"
+          if [ ! -f "$ASSET" ]; then
+            echo "::error::JDBC plugin archive not found: $ASSET"
+            exit 1
+          fi
+
+          git tag -f plugin-latest "$GITHUB_SHA"
+          git push origin refs/tags/plugin-latest --force
+
+          if gh release view plugin-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # plugin-latest is a mutable entry point: keep only the stable archive.
+            gh release view plugin-latest --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' |
+              while IFS= read -r asset; do
+                [ "$asset" = "dbx-jdbc-plugin-latest.zip" ] && continue
+                gh release delete-asset plugin-latest "$asset" --repo "$GITHUB_REPOSITORY" --yes
+              done
+            gh release upload plugin-latest "$ASSET" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit plugin-latest \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "JDBC plugin latest" \
+              --notes "Moving entry point for the latest DBX JDBC plugin archive." \
+              --latest=false
+          else
+            gh release create plugin-latest "$ASSET" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "JDBC plugin latest" \
+              --notes "Moving entry point for the latest DBX JDBC plugin archive." \
+              --latest=false
+          fi
+
       - name: Build offline ZIP bundles
         run: bash agents/scripts/build_offline_zip.sh release
 
@@ -1814,7 +1837,7 @@ jobs:
 
       - name: Fetch previous agent registry for delta patches
         env:
-          GH_TOKEN: ${{ steps.release-token.outputs.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           mkdir -p prev-release
           if gh release download agents-latest --repo "$GITHUB_REPOSITORY" \
@@ -1976,7 +1999,7 @@ jobs:
 
       - name: Create GitHub Release
         env:
-          GH_TOKEN: ${{ steps.release-token.outputs.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
@@ -2020,7 +2043,7 @@ jobs:
 
       - name: Update agents-latest GitHub release
         env:
-          GH_TOKEN: ${{ steps.release-token.outputs.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           git tag -f agents-latest "$GITHUB_SHA"
           git push origin refs/tags/agents-latest --force
@@ -2046,110 +2069,3 @@ jobs:
               --notes "Moving entry point for the latest DBX agent registry. Artifacts are stored on the referenced versioned agents release." \
               --latest=false
           fi
-
-      - name: Upload to R2
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          # aws-cli v3 injects a default region that R2 rejects; R2 accepts "auto".
-          AWS_REGION: auto
-          R2_ENDPOINT: "https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
-          R2_BUCKET: "s3://${{ secrets.R2_BUCKET_NAME }}"
-        run: |
-          set -euo pipefail
-          retry() {
-            local attempt
-            for attempt in 1 2 3; do
-              if "$@"; then
-                return 0
-              fi
-              echo "::warning::R2 upload attempt ${attempt}/3 failed: $*"
-              sleep $((attempt * 15))
-            done
-            return 1
-          }
-          # Always upload the current registry.
-          retry aws s3 cp release/agent-registry.json \
-            "$R2_BUCKET/agents/agent-registry.json" \
-            --endpoint-url "$R2_ENDPOINT"
-          echo "Uploaded agent-registry.json"
-
-          # Upload all single-driver packages concurrently. Package names carry
-          # the driver version, so the size check makes a retry resume after a
-          # transient R2 failure instead of re-uploading every driver again.
-          retry aws s3 sync release/ "$R2_BUCKET/agents/drivers/" \
-            --exclude "*" \
-            --include "dbx-agent-*.tar.zst" \
-            --include "dbx-agent-*.tar.zst.delta" \
-            --size-only \
-            --endpoint-url "$R2_ENDPOINT"
-          echo "Uploaded single-driver packages"
-
-          # Upload JRE packages concurrently, always overwriting the stable names.
-          retry aws s3 cp release/ "$R2_BUCKET/agents/jre/" \
-            --recursive \
-            --exclude "*" \
-            --include "dbx-jre-*.tar.zst" \
-            --endpoint-url "$R2_ENDPOINT"
-          echo "Uploaded JRE packages"
-
-  sync-release-to-cnb:
-    name: Sync agents releases to CNB
-    needs: release
-    if: ${{ always() && needs.release.result == 'success' }}
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        tag: ["${{ github.ref_name }}", "agents-latest"]
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Download GitHub release assets
-        env:
-          TAG_NAME: ${{ matrix.tag }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/github-release" "$RUNNER_TEMP/release-assets"
-          gh release view "$TAG_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --json tagName,name,body,targetCommitish,isPrerelease,isDraft,assets \
-            > "$RUNNER_TEMP/github-release/release.json"
-          gh release download "$TAG_NAME" \
-            --repo "$GITHUB_REPOSITORY" \
-            --dir "$RUNNER_TEMP/release-assets" \
-            --clobber
-
-      - name: Sync release assets to CNB
-        env:
-          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
-          CNB_UPLOAD_CONCURRENCY: "3"
-          OVERWRITE_EXISTING: ${{ matrix.tag == 'agents-latest' }}
-        run: |
-          set -euo pipefail
-          args=(
-            --github-release "$RUNNER_TEMP/github-release/release.json"
-            --assets-dir "$RUNNER_TEMP/release-assets"
-          )
-          # agents-latest is mutable, so its stable asset names must replace the previous release contents.
-          if [[ "$OVERWRITE_EXISTING" == "true" ]]; then
-            args+=(--overwrite-existing --prune-assets)
-          fi
-          node .github/scripts/sync-cnb-release.mjs "${args[@]}"
-
-      - name: Keep latest five versioned agent releases in CNB
-        if: ${{ matrix.tag != 'agents-latest' }}
-        continue-on-error: true
-        env:
-          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
-          CURRENT_TAG: ${{ matrix.tag }}
-        run: |
-          node .github/scripts/cleanup-cnb-releases.mjs \
-            --current-tag "$CURRENT_TAG" \
-            --tag-pattern '^agents-v[0-9]+[.][0-9]+[.][0-9]+$' \
-            --retain 5 \
-            --apply
