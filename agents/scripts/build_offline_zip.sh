@@ -2,25 +2,32 @@
 set -euo pipefail
 
 # Build offline ZIP bundles for each platform.
-# Usage: ./scripts/build_offline_zip.sh <release-dir>
+# Usage: ./scripts/build_offline_zip.sh <release-dir> [platforms...]
 # The release-dir must contain agent-registry.json, raw driver artifacts, and dbx-jre-*.tar.zst.
 # If offline-jdbc/jdbc is present, it is included as the managed JDBC payload.
+# The platform list defaults to all six; pass a space-separated subset to
+# limit which offline bundles are produced.
 
-RELEASE_DIR="$(cd "${1:?Usage: build_offline_zip.sh <release-dir>}" && pwd)"
+RELEASE_DIR="$(cd "${1:?Usage: build_offline_zip.sh <release-dir> [platforms...]}" && pwd)"
+shift
 
 if [ ! -f "$RELEASE_DIR/agent-registry.json" ]; then
   echo "ERROR: agent-registry.json not found in $RELEASE_DIR"
   exit 1
 fi
 
-PLATFORMS=(
-  "macos-aarch64"
-  "macos-x64"
-  "linux-x64"
-  "linux-aarch64"
-  "windows-x64"
-  "windows-aarch64"
-)
+if [ "$#" -gt 0 ]; then
+  PLATFORMS=("$@")
+else
+  PLATFORMS=(
+    "macos-aarch64"
+    "macos-x64"
+    "linux-x64"
+    "linux-aarch64"
+    "windows-x64"
+    "windows-aarch64"
+  )
+fi
 
 STAGING=$(mktemp -d)
 trap 'rm -rf "$STAGING"' EXIT

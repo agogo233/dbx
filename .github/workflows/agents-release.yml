@@ -9,6 +9,10 @@ on:
         description: "Release version without the agents-v prefix, e.g. 0.5.33 (v0.5.33 is also accepted)"
         required: true
         type: string
+      platforms:
+        description: "Comma-separated target platforms to build and publish (default: all six)"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -32,10 +36,42 @@ jobs:
       build_jre: ${{ steps.bump.outputs.build_jre }}
       reuse_jre: ${{ steps.bump.outputs.reuse_jre }}
       release_tag: ${{ steps.bump.outputs.release_tag }}
+      platforms: ${{ steps.platforms-step.outputs.platforms }}
+      matrix_duckdb: ${{ steps.platforms-step.outputs.matrix_duckdb }}
+      matrix_sqlite_worker: ${{ steps.platforms-step.outputs.matrix_sqlite_worker }}
+      matrix_tdengine: ${{ steps.platforms-step.outputs.matrix_tdengine }}
+      matrix_cnosdb: ${{ steps.platforms-step.outputs.matrix_cnosdb }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - name: Resolve target platforms
+        id: platforms-step
+        shell: bash
+        env:
+          INPUT_PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          DEFAULT_PLATFORMS="macos-aarch64 macos-x64 linux-aarch64 linux-x64 windows-aarch64 windows-x64"
+          if [ -n "${INPUT_PLATFORMS:-}" ]; then
+            PLATFORMS="$(echo "$INPUT_PLATFORMS" | tr ',' ' ')"
+          else
+            PLATFORMS="$DEFAULT_PLATFORMS"
+          fi
+          if [ -z "$PLATFORMS" ]; then
+            echo "::error::platforms input produced no valid target platforms"
+            exit 1
+          fi
+          for platform in $PLATFORMS; do
+            case " $DEFAULT_PLATFORMS " in
+              *" $platform "*) ;;
+              *) echo "::error::Unknown platform '$platform' (allowed: $DEFAULT_PLATFORMS)"; exit 1 ;;
+            esac
+          done
+          echo "platforms=$PLATFORMS" >> "$GITHUB_OUTPUT"
+          echo "matrix_duckdb=$(python3 .github/scripts/native-matrix.py duckdb $PLATFORMS)" >> "$GITHUB_OUTPUT"
+          echo "matrix_sqlite_worker=$(python3 .github/scripts/native-matrix.py sqlite-worker $PLATFORMS)" >> "$GITHUB_OUTPUT"
+          echo "matrix_tdengine=$(python3 .github/scripts/native-matrix.py tdengine $PLATFORMS)" >> "$GITHUB_OUTPUT"
+          echo "matrix_cnosdb=$(python3 .github/scripts/native-matrix.py cnosdb $PLATFORMS)" >> "$GITHUB_OUTPUT"
       - name: Detect changes and bump versions
         id: bump
         shell: bash
@@ -194,6 +230,8 @@ jobs:
     needs: [bump-versions]
     if: ${{ contains(fromJSON(needs.bump-versions.outputs.native_modules), 'oracle') }}
     runs-on: ubuntu-latest
+    env:
+      PLATFORMS: ${{ needs.bump-versions.outputs.platforms }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -215,6 +253,7 @@ jobs:
             ["windows-aarch64"]="windows/arm64"
           )
           for platform in "${!TARGETS[@]}"; do
+            [[ " $PLATFORMS " != *" $platform "* ]] && continue
             IFS=/ read -r goos goarch <<< "${TARGETS[$platform]}"
             output="../../../release-native/dbx-agent-oracle-${platform}"
             if [[ "$goos" == "windows" ]]; then
@@ -234,6 +273,7 @@ jobs:
         shell: bash
         working-directory: agents/drivers/oracle-go
         run: |
+          [[ " $PLATFORMS " != *" windows-x64 "* ]] && { echo "windows-x64 not in target platforms; skipping"; exit 0; }
           output="../../../release-native/dbx-agent-oracle-windows-x64.exe"
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$output" .
           go version -m "$output" | tee /tmp/oracle-windows-x64-build-info.txt
@@ -331,6 +371,8 @@ jobs:
     needs: [bump-versions]
     if: ${{ contains(fromJSON(needs.bump-versions.outputs.native_modules), 'xugu') }}
     runs-on: ubuntu-latest
+    env:
+      PLATFORMS: ${{ needs.bump-versions.outputs.platforms }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -353,6 +395,7 @@ jobs:
             ["windows-x64"]="windows/amd64"
           )
           for platform in "${!TARGETS[@]}"; do
+            [[ " $PLATFORMS " != *" $platform "* ]] && continue
             IFS=/ read -r goos goarch <<< "${TARGETS[$platform]}"
             output="../../../release-native/dbx-agent-xugu-${platform}"
             if [[ "$goos" == "windows" ]]; then
@@ -371,6 +414,8 @@ jobs:
     needs: [bump-versions]
     if: ${{ contains(fromJSON(needs.bump-versions.outputs.native_modules), 'rabbitmq') }}
     runs-on: ubuntu-latest
+    env:
+      PLATFORMS: ${{ needs.bump-versions.outputs.platforms }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -392,6 +437,7 @@ jobs:
             ["windows-aarch64"]="windows/arm64"
           )
           for platform in "${!TARGETS[@]}"; do
+            [[ " $PLATFORMS " != *" $platform "* ]] && continue
             IFS=/ read -r goos goarch <<< "${TARGETS[$platform]}"
             output="../../../release-native/dbx-agent-rabbitmq-${platform}"
             if [[ "$goos" == "windows" ]]; then
@@ -411,6 +457,7 @@ jobs:
         shell: bash
         working-directory: agents/drivers/rabbitmq
         run: |
+          [[ " $PLATFORMS " != *" windows-x64 "* ]] && { echo "windows-x64 not in target platforms; skipping"; exit 0; }
           output="../../../release-native/dbx-agent-rabbitmq-windows-x64.exe"
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$output" .
           go version -m "$output" | tee /tmp/rabbitmq-windows-x64-build-info.txt
@@ -424,6 +471,8 @@ jobs:
     needs: [bump-versions]
     if: ${{ contains(fromJSON(needs.bump-versions.outputs.native_modules), 'rocketmq') }}
     runs-on: ubuntu-latest
+    env:
+      PLATFORMS: ${{ needs.bump-versions.outputs.platforms }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -446,6 +495,7 @@ jobs:
             ["windows-x64"]="windows/amd64"
           )
           for platform in "${!TARGETS[@]}"; do
+            [[ " $PLATFORMS " != *" $platform "* ]] && continue
             IFS=/ read -r goos goarch <<< "${TARGETS[$platform]}"
             output="../../../release-native/dbx-agent-rocketmq-${platform}"
             if [[ "$goos" == "windows" ]]; then
@@ -464,6 +514,8 @@ jobs:
     needs: [bump-versions]
     if: ${{ contains(fromJSON(needs.bump-versions.outputs.native_modules), 'etcd') }}
     runs-on: ubuntu-latest
+    env:
+      PLATFORMS: ${{ needs.bump-versions.outputs.platforms }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -486,6 +538,7 @@ jobs:
             ["windows-x64"]="windows/amd64"
           )
           for platform in "${!TARGETS[@]}"; do
+            [[ " $PLATFORMS " != *" $platform "* ]] && continue
             IFS=/ read -r goos goarch <<< "${TARGETS[$platform]}"
             output="../../../release-native/dbx-agent-etcd-${platform}"
             if [[ "$goos" == "windows" ]]; then
@@ -504,6 +557,8 @@ jobs:
     needs: [bump-versions]
     if: ${{ contains(fromJSON(needs.bump-versions.outputs.native_modules), 'etcd2') }}
     runs-on: ubuntu-latest
+    env:
+      PLATFORMS: ${{ needs.bump-versions.outputs.platforms }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -526,6 +581,7 @@ jobs:
             ["windows-x64"]="windows/amd64"
           )
           for platform in "${!TARGETS[@]}"; do
+            [[ " $PLATFORMS " != *" $platform "* ]] && continue
             IFS=/ read -r goos goarch <<< "${TARGETS[$platform]}"
             output="../../../release-native/dbx-agent-etcd2-${platform}"
             if [[ "$goos" == "windows" ]]; then
@@ -544,6 +600,8 @@ jobs:
     needs: [bump-versions]
     if: ${{ contains(fromJSON(needs.bump-versions.outputs.native_modules), 'zookeeper') }}
     runs-on: ubuntu-latest
+    env:
+      PLATFORMS: ${{ needs.bump-versions.outputs.platforms }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -566,6 +624,7 @@ jobs:
             ["windows-x64"]="windows/amd64"
           )
           for platform in "${!TARGETS[@]}"; do
+            [[ " $PLATFORMS " != *" $platform "* ]] && continue
             IFS=/ read -r goos goarch <<< "${TARGETS[$platform]}"
             output="../../../release-native/dbx-agent-zookeeper-${platform}"
             if [[ "$goos" == "windows" ]]; then
@@ -584,6 +643,8 @@ jobs:
     needs: [bump-versions]
     if: ${{ contains(fromJSON(needs.bump-versions.outputs.native_modules), 'cassandra') }}
     runs-on: ubuntu-latest
+    env:
+      PLATFORMS: ${{ needs.bump-versions.outputs.platforms }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -606,6 +667,7 @@ jobs:
             ["windows-x64"]="windows/amd64"
           )
           for platform in "${!TARGETS[@]}"; do
+            [[ " $PLATFORMS " != *" $platform "* ]] && continue
             IFS=/ read -r goos goarch <<< "${TARGETS[$platform]}"
             output="../../../release-native/dbx-agent-cassandra-${platform}"
             if [[ "$goos" == "windows" ]]; then
@@ -624,6 +686,8 @@ jobs:
     needs: [bump-versions]
     if: ${{ contains(fromJSON(needs.bump-versions.outputs.native_modules), 'hive') }}
     runs-on: ubuntu-latest
+    env:
+      PLATFORMS: ${{ needs.bump-versions.outputs.platforms }}
     steps:
       - uses: actions/checkout@v7
       # Go 1.20 is the last toolchain whose binaries run on Windows 7, and the
@@ -648,6 +712,7 @@ jobs:
             ["windows-x64"]="windows/amd64"
           )
           for platform in "${!TARGETS[@]}"; do
+            [[ " $PLATFORMS " != *" $platform "* ]] && continue
             IFS=/ read -r goos goarch <<< "${TARGETS[$platform]}"
             output="../../../release-native/dbx-agent-hive-${platform}"
             if [[ "$goos" == "windows" ]]; then
@@ -660,6 +725,7 @@ jobs:
       - name: Verify the Windows x64 agent runs on Windows 7
         shell: bash
         run: |
+          [[ " $PLATFORMS " != *" windows-x64 "* ]] && { echo "windows-x64 not in target platforms; skipping"; exit 0; }
           go version -m release-native/dbx-agent-hive-windows-x64.exe | tee /tmp/hive-windows-x64-build-info.txt
           grep -q ': go1\.20\.14$' /tmp/hive-windows-x64-build-info.txt
       - uses: actions/upload-artifact@v4
@@ -671,6 +737,8 @@ jobs:
     needs: [bump-versions]
     if: ${{ contains(fromJSON(needs.bump-versions.outputs.native_modules), 'argo') }}
     runs-on: ubuntu-latest
+    env:
+      PLATFORMS: ${{ needs.bump-versions.outputs.platforms }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -693,6 +761,7 @@ jobs:
             ["windows-x64"]="windows/amd64"
           )
           for platform in "${!TARGETS[@]}"; do
+            [[ " $PLATFORMS " != *" $platform "* ]] && continue
             IFS=/ read -r goos goarch <<< "${TARGETS[$platform]}"
             output="../../../release-native/dbx-agent-argo-${platform}"
             if [[ "$goos" == "windows" ]]; then
@@ -711,6 +780,8 @@ jobs:
     needs: [bump-versions]
     if: ${{ contains(fromJSON(needs.bump-versions.outputs.native_modules), 'kingbase') }}
     runs-on: ubuntu-latest
+    env:
+      PLATFORMS: ${{ needs.bump-versions.outputs.platforms }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -733,6 +804,7 @@ jobs:
             ["windows-x64"]="windows/amd64"
           )
           for platform in "${!TARGETS[@]}"; do
+            [[ " $PLATFORMS " != *" $platform "* ]] && continue
             IFS=/ read -r goos goarch <<< "${TARGETS[$platform]}"
             output="../../../release-native/dbx-agent-kingbase-${platform}"
             if [[ "$goos" == "windows" ]]; then
@@ -751,6 +823,8 @@ jobs:
     needs: [bump-versions]
     if: ${{ contains(fromJSON(needs.bump-versions.outputs.native_modules), 'vastbase') }}
     runs-on: ubuntu-latest
+    env:
+      PLATFORMS: ${{ needs.bump-versions.outputs.platforms }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -773,6 +847,7 @@ jobs:
             ["windows-x64"]="windows/amd64"
           )
           for platform in "${!TARGETS[@]}"; do
+            [[ " $PLATFORMS " != *" $platform "* ]] && continue
             IFS=/ read -r goos goarch <<< "${TARGETS[$platform]}"
             output="../../../release-native/dbx-agent-vastbase-${platform}"
             if [[ "$goos" == "windows" ]]; then
@@ -791,6 +866,8 @@ jobs:
     needs: [bump-versions]
     if: ${{ contains(fromJSON(needs.bump-versions.outputs.native_modules), 'neo4j') }}
     runs-on: ubuntu-latest
+    env:
+      PLATFORMS: ${{ needs.bump-versions.outputs.platforms }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -812,6 +889,7 @@ jobs:
             ["windows-aarch64"]="windows/arm64"
           )
           for platform in "${!TARGETS[@]}"; do
+            [[ " $PLATFORMS " != *" $platform "* ]] && continue
             IFS=/ read -r goos goarch <<< "${TARGETS[$platform]}"
             output="../../../release-native/dbx-agent-neo4j-${platform}"
             if [[ "$goos" == "windows" ]]; then
@@ -828,7 +906,9 @@ jobs:
           cache-dependency-path: agents/drivers/neo4j-go/go.windows-legacy.sum
       - name: Build Windows-compatible Neo4j agent
         shell: bash
-        run: bash agents/drivers/neo4j-go/build-windows-legacy.sh "$GITHUB_WORKSPACE/release-native/dbx-agent-neo4j-windows-x64.exe"
+        run: |
+          [[ " $PLATFORMS " != *" windows-x64 "* ]] && { echo "windows-x64 not in target platforms; skipping"; exit 0; }
+          bash agents/drivers/neo4j-go/build-windows-legacy.sh "$GITHUB_WORKSPACE/release-native/dbx-agent-neo4j-windows-x64.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: neo4j-native
@@ -838,6 +918,8 @@ jobs:
     needs: [bump-versions]
     if: ${{ contains(fromJSON(needs.bump-versions.outputs.native_modules), 'nebula') }}
     runs-on: ubuntu-latest
+    env:
+      PLATFORMS: ${{ needs.bump-versions.outputs.platforms }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -860,6 +942,7 @@ jobs:
             ["windows-x64"]="windows/amd64"
           )
           for platform in "${!TARGETS[@]}"; do
+            [[ " $PLATFORMS " != *" $platform "* ]] && continue
             IFS=/ read -r goos goarch <<< "${TARGETS[$platform]}"
             output="../../../release-native/dbx-agent-nebula-${platform}"
             if [[ "$goos" == "windows" ]]; then
@@ -876,6 +959,8 @@ jobs:
     needs: [bump-versions]
     if: ${{ contains(fromJSON(needs.bump-versions.outputs.native_modules), 'iotdb') }}
     runs-on: ubuntu-latest
+    env:
+      PLATFORMS: ${{ needs.bump-versions.outputs.platforms }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -898,6 +983,7 @@ jobs:
             ["windows-x64"]="windows/amd64"
           )
           for platform in "${!TARGETS[@]}"; do
+            [[ " $PLATFORMS " != *" $platform "* ]] && continue
             IFS=/ read -r goos goarch <<< "${TARGETS[$platform]}"
             output="../../../release-native/dbx-agent-iotdb-${platform}"
             if [[ "$goos" == "windows" ]]; then
@@ -918,34 +1004,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-latest
-            target: aarch64-apple-darwin
-            platform: macos-aarch64
-            extension: ""
-          - runner: macos-15-intel
-            target: x86_64-apple-darwin
-            platform: macos-x64
-            extension: ""
-          - runner: ubuntu-22.04-arm
-            target: aarch64-unknown-linux-gnu
-            platform: linux-aarch64
-            extension: ""
-            manylinux_image: quay.io/pypa/manylinux_2_28_aarch64
-          - runner: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            platform: linux-x64
-            extension: ""
-            manylinux_image: quay.io/pypa/manylinux_2_28_x86_64
-          - runner: windows-2022
-            target: aarch64-pc-windows-msvc
-            platform: windows-aarch64
-            extension: .exe
-          - runner: windows-2022
-            target: x86_64-win7-windows-msvc
-            platform: windows-x64
-            extension: .exe
-            win7: true
+        include: ${{ fromJSON(needs.bump-versions.outputs.matrix_duckdb) }}
     runs-on: ${{ matrix.runner }}
     env:
       CARGO_INCREMENTAL: "0"
@@ -1099,15 +1158,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: ubuntu-22.04
-            target: x86_64-unknown-linux-musl
-            platform: linux-x64
-            rustflags: "-C target-feature=+crt-static"
-          - runner: ubuntu-22.04-arm
-            target: aarch64-unknown-linux-musl
-            platform: linux-aarch64
-            rustflags: "-C target-feature=+crt-static -C link-arg=-z -C link-arg=max-page-size=65536"
+        include: ${{ fromJSON(needs.bump-versions.outputs.matrix_sqlite_worker) }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
@@ -1150,37 +1201,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-latest
-            target: aarch64-apple-darwin
-            platform: macos-aarch64
-            extension: ""
-            smoke: true
-          - runner: macos-15-intel
-            target: x86_64-apple-darwin
-            platform: macos-x64
-            extension: ""
-            smoke: true
-          - runner: ubuntu-22.04-arm
-            target: aarch64-unknown-linux-gnu
-            platform: linux-aarch64
-            extension: ""
-            manylinux_image: quay.io/pypa/manylinux_2_28_aarch64
-          - runner: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            platform: linux-x64
-            extension: ""
-            manylinux_image: quay.io/pypa/manylinux_2_28_x86_64
-          - runner: windows-2022
-            target: aarch64-pc-windows-msvc
-            platform: windows-aarch64
-            extension: .exe
-          - runner: windows-2022
-            target: x86_64-win7-windows-msvc
-            platform: windows-x64
-            extension: .exe
-            smoke: true
-            win7: true
+        include: ${{ fromJSON(needs.bump-versions.outputs.matrix_tdengine) }}
     runs-on: ${{ matrix.runner }}
     env:
       CARGO_INCREMENTAL: "0"
@@ -1320,37 +1341,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-latest
-            target: aarch64-apple-darwin
-            platform: macos-aarch64
-            extension: ""
-            smoke: true
-          - runner: macos-15-intel
-            target: x86_64-apple-darwin
-            platform: macos-x64
-            extension: ""
-            smoke: true
-          - runner: ubuntu-22.04-arm
-            target: aarch64-unknown-linux-gnu
-            platform: linux-aarch64
-            extension: ""
-            manylinux_image: quay.io/pypa/manylinux_2_28_aarch64
-          - runner: ubuntu-22.04
-            target: x86_64-unknown-linux-gnu
-            platform: linux-x64
-            extension: ""
-            manylinux_image: quay.io/pypa/manylinux_2_28_x86_64
-          - runner: windows-2022
-            target: aarch64-pc-windows-msvc
-            platform: windows-aarch64
-            extension: .exe
-          - runner: windows-2022
-            target: x86_64-win7-windows-msvc
-            platform: windows-x64
-            extension: .exe
-            smoke: true
-            win7: true
+        include: ${{ fromJSON(needs.bump-versions.outputs.matrix_cnosdb) }}
     runs-on: ${{ matrix.runner }}
     env:
       CARGO_INCREMENTAL: "0"
@@ -1489,6 +1480,8 @@ jobs:
     needs: [bump-versions]
     if: ${{ needs.bump-versions.outputs.build_jre == 'true' }}
     runs-on: ubuntu-latest
+    env:
+      TARGET_PLATFORMS: ${{ needs.bump-versions.outputs.platforms }}
     strategy:
       matrix:
         include:
@@ -1509,9 +1502,11 @@ jobs:
           JLINK_OPTS="--strip-debug --no-header-files --no-man-pages --compress=zip-6"
           JRE_KEY="${{ matrix.jre-key }}"
 
-          jlink --add-modules $MODULES $JLINK_OPTS --output dbx-jre
-          tar cf - dbx-jre | zstd -q -19 -T0 -o dbx-jre-${JRE_KEY}-linux-x64.tar.zst
-          rm -rf dbx-jre
+          if [[ " $TARGET_PLATFORMS " == *" linux-x64 "* ]]; then
+            jlink --add-modules $MODULES $JLINK_OPTS --output dbx-jre
+            tar cf - dbx-jre | zstd -q -19 -T0 -o dbx-jre-${JRE_KEY}-linux-x64.tar.zst
+            rm -rf dbx-jre
+          fi
 
           ADOPTIUM="https://api.adoptium.net/v3/binary/latest/${{ matrix.java-version }}/ga"
           declare -A PLATFORMS=(
@@ -1522,6 +1517,7 @@ jobs:
             ["windows-x64"]="windows/x64"
           )
           for platform in "${!PLATFORMS[@]}"; do
+            [[ " $TARGET_PLATFORMS " != *" $platform "* ]] && continue
             os_arch="${PLATFORMS[$platform]}"
             echo "=== Downloading JDK for $platform ($os_arch) ==="
             if [[ "$platform" == windows-* ]]; then
@@ -1566,6 +1562,8 @@ jobs:
     needs: [bump-versions]
     if: ${{ needs.bump-versions.outputs.reuse_modules != '[]' || needs.bump-versions.outputs.reuse_jre == 'true' }}
     runs-on: ubuntu-latest
+    env:
+      PLATFORMS: ${{ needs.bump-versions.outputs.platforms }}
     steps:
       - uses: actions/checkout@v7
       - name: Install artifact tools
@@ -1585,6 +1583,7 @@ jobs:
             --versions "$PREV_VERSIONS" \
             --modules "$REUSE_MODULES" \
             --reuse-jre "$REUSE_JRE" \
+            --platforms "$PLATFORMS" \
             --output reused-release
       - uses: actions/upload-artifact@v4
         with:
@@ -1596,6 +1595,8 @@ jobs:
     needs: [bump-versions, commit-versions, build-agents, build-oracle-native, build-oracle-oci-native, build-xugu-native, build-rabbitmq-native, build-rocketmq-native, build-etcd-native, build-etcd2-native, build-zookeeper-native, build-cassandra-native, build-hive-native, build-argo-native, build-kingbase-native, build-vastbase-native, build-neo4j-native, build-nebula-native, build-iotdb-native, build-duckdb-native, build-sqlite-worker-native, build-tdengine-native, build-cnosdb-native, build-jre, reuse-previous-assets]
     if: ${{ always() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-latest
+    env:
+      PLATFORMS: ${{ needs.bump-versions.outputs.platforms }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -1633,6 +1634,7 @@ jobs:
             --extract-packages release \
             --versions "$PREV_VERSIONS" \
             --modules "$REUSE_MODULES" \
+            --platforms "$PLATFORMS" \
             --output release
 
       - name: Add versions to agent artifact filenames
@@ -1863,7 +1865,7 @@ jobs:
           fi
 
       - name: Build offline ZIP bundles
-        run: bash agents/scripts/build_offline_zip.sh release
+        run: bash agents/scripts/build_offline_zip.sh release $PLATFORMS
 
       - name: Verify managed JDBC assets in all offline ZIPs
         run: node agents/scripts/verify_offline_jdbc_release.mjs release

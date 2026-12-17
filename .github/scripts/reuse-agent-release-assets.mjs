@@ -47,7 +47,7 @@ function requireReleaseAsset(assets, artifact, context) {
   return { name, sha256: artifact.sha256, size: artifact.size, releaseAsset };
 }
 
-export function collectReusableAssetPlan({ registry, release, versions, modules, reuseJre }) {
+export function collectReusableAssetPlan({ registry, release, versions, modules, reuseJre, platforms = [...PLATFORMS] }) {
   const assets = releaseAssetMap(release);
   const driverAssets = [];
   const jreAssets = [];
@@ -72,16 +72,23 @@ export function collectReusableAssetPlan({ registry, release, versions, modules,
     }
 
     const nativePlatforms = Object.keys(driver.native ?? {}).sort();
+    // The platforms this module is expected to publish in this run. A module
+    // may itself publish only a subset (e.g. oracle-oci is Windows x64 only);
+    // when the target set excludes all of them, this module is simply skipped.
+    const moduleTargets = NATIVE_MODULES.has(moduleName)
+      ? expectedNativePlatforms(moduleName).filter((platform) => platforms.includes(platform))
+      : [...platforms];
     if (NATIVE_MODULES.has(moduleName)) {
-      const expectedPlatforms = expectedNativePlatforms(moduleName);
-      const missingPlatforms = expectedPlatforms.filter((platform) => !nativePlatforms.includes(platform));
-      const extraPlatforms = nativePlatforms.filter((platform) => !expectedPlatforms.includes(platform));
-      if (missingPlatforms.length > 0 || extraPlatforms.length > 0) {
-        throw new Error(`Previous native artifacts are incomplete for ${moduleName}: missing=${missingPlatforms.join(",") || "none"}, extra=${extraPlatforms.join(",") || "none"}`);
+      const missingPlatforms = moduleTargets.filter((platform) => !nativePlatforms.includes(platform));
+      if (missingPlatforms.length > 0) {
+        throw new Error(`Previous native artifacts are missing target platforms for ${moduleName}: missing=${missingPlatforms.join(",") || "none"}`);
       }
     }
 
-    for (const platform of nativePlatforms) {
+    // Reuse only the platforms this release actually targets; any extra
+    // platforms in the previous release are left behind.
+    const reusableNativePlatforms = nativePlatforms.filter((platform) => platforms.includes(platform));
+    for (const platform of reusableNativePlatforms) {
       driverAssets.push({
         ...requireReleaseAsset(assets, driver.native[platform], `${moduleName}/${platform} native package`),
         moduleName,
@@ -90,20 +97,19 @@ export function collectReusableAssetPlan({ registry, release, versions, modules,
       });
     }
 
-    if (!reusableJar && nativePlatforms.length === 0) {
+    if (!reusableJar && moduleTargets.length > 0 && reusableNativePlatforms.length === 0) {
       throw new Error(`Previous agent registry has no reusable artifacts for module: ${moduleName}`);
     }
   }
 
   if (reuseJre) {
     for (const [jreKey, jre] of Object.entries(registry.jres ?? {})) {
-      const platforms = Object.keys(jre.platforms ?? {}).sort();
-      const missingPlatforms = PLATFORMS.filter((platform) => !platforms.includes(platform));
-      const extraPlatforms = platforms.filter((platform) => !PLATFORMS.includes(platform));
-      if (missingPlatforms.length > 0 || extraPlatforms.length > 0) {
-        throw new Error(`Previous JRE ${jreKey} artifacts are incomplete: missing=${missingPlatforms.join(",") || "none"}, extra=${extraPlatforms.join(",") || "none"}`);
+      const jrePlatforms = Object.keys(jre.platforms ?? {}).sort();
+      const missingPlatforms = platforms.filter((platform) => !jrePlatforms.includes(platform));
+      if (missingPlatforms.length > 0) {
+        throw new Error(`Previous JRE ${jreKey} artifacts are missing target platforms: missing=${missingPlatforms.join(",") || "none"}`);
       }
-      for (const platform of platforms) {
+      for (const platform of jrePlatforms.filter((platform) => platforms.includes(platform))) {
         jreAssets.push({
           ...requireReleaseAsset(assets, jre.platforms[platform], `JRE ${jreKey}/${platform} package`),
           jreKey,
@@ -177,7 +183,7 @@ function extractRawDriver(packagePath, asset, outputDir = "") {
   }
 }
 
-export function extractReusableDriverPackages({ packagesDir, outputDir, versions, modules }) {
+export function extractReusableDriverPackages({ packagesDir, outputDir, versions, modules, platforms = [...PLATFORMS] }) {
   mkdirSync(outputDir, { recursive: true });
   const filenames = new Set(readdirSync(packagesDir));
   let extracted = 0;
@@ -204,8 +210,13 @@ export function extractReusableDriverPackages({ packagesDir, outputDir, versions
       extracted += 1;
     }
 
+    // The platforms this module is expected to publish in this run; a subset
+    // module whose declared platforms are all excluded is skipped, not failed.
+    const moduleTargets = NATIVE_MODULES.has(moduleName)
+      ? expectedNativePlatforms(moduleName).filter((platform) => platforms.includes(platform))
+      : [...platforms];
     const nativePlatforms = [];
-    for (const platform of PLATFORMS) {
+    for (const platform of platforms) {
       const nativeName = `dbx-agent-${moduleName}-${releaseVersion}-${platform}.tar.zst`;
       if (!filenames.has(nativeName)) continue;
       nativePlatforms.push(platform);
@@ -223,10 +234,13 @@ export function extractReusableDriverPackages({ packagesDir, outputDir, versions
       extracted += 1;
     }
 
-    if (NATIVE_MODULES.has(moduleName) && nativePlatforms.length !== expectedNativePlatforms(moduleName).length) {
-      throw new Error(`Reusable native package set is incomplete for ${moduleName}.`);
+    if (NATIVE_MODULES.has(moduleName)) {
+      const missingPlatforms = moduleTargets.filter((platform) => !nativePlatforms.includes(platform));
+      if (missingPlatforms.length > 0) {
+        throw new Error(`Reusable native package set is incomplete for ${moduleName}: missing=${missingPlatforms.join(",") || "none"}`);
+      }
     }
-    if (!filenames.has(javaName) && nativePlatforms.length === 0) {
+    if (!filenames.has(javaName) && nativePlatforms.length === 0 && moduleTargets.length > 0) {
       throw new Error(`Reusable package is missing for module: ${moduleName}`);
     }
   }
@@ -260,6 +274,7 @@ function parseArgs(argv) {
     reuseJre: false,
     outputDir: "",
     extractPackagesDir: "",
+    platforms: [...PLATFORMS],
   };
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -273,6 +288,7 @@ function parseArgs(argv) {
     else if (arg === "--reuse-jre") options.reuseJre = value === "true";
     else if (arg === "--output") options.outputDir = value;
     else if (arg === "--extract-packages") options.extractPackagesDir = value;
+    else if (arg === "--platforms") options.platforms = value.split(/[\s,]+/).filter(Boolean);
     else throw new Error(`Unexpected argument: ${arg}`);
   }
 
@@ -291,6 +307,7 @@ function main() {
       outputDir: options.outputDir,
       versions: options.versions,
       modules: options.modules,
+      platforms: options.platforms,
     });
     console.log(`Extracted ${count} reusable driver artifacts.`);
     return;
@@ -336,6 +353,7 @@ function main() {
       versions: options.versions,
       modules: options.modules,
       reuseJre: options.reuseJre,
+      platforms: options.platforms,
     });
     const plannedAssets = [...plan.driverAssets, ...plan.jreAssets].map((asset) => ({
       ...asset,
