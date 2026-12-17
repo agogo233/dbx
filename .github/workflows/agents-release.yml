@@ -13,6 +13,11 @@ on:
         description: "Comma-separated target platforms to build and publish (default: all six)"
         required: false
         type: string
+      keep_releases:
+        description: "Number of recent agents-v* releases to keep after a successful publish (default: 2)"
+        required: false
+        type: number
+        default: 2
 
 permissions:
   contents: write
@@ -2106,7 +2111,51 @@ jobs:
           else
             gh release create agents-latest release/agent-registry.json \
               --repo "$GITHUB_REPOSITORY" \
-              --title "Agents latest" \
-              --notes "Moving entry point for the latest DBX agent registry. Artifacts are stored on the referenced versioned agents release." \
-              --latest=false
+               --title "Agents latest" \
+               --notes "Moving entry point for the latest DBX agent registry. Artifacts are stored on the referenced versioned agents release." \
+               --latest=false
           fi
+
+  cleanup-old-releases:
+    needs: [release]
+    if: ${{ needs.release.result == 'success' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      KEEP_RELEASES: ${{ inputs.keep_releases }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+      - name: Clean up old agents releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          KEEP="${KEEP_RELEASES:-2}"
+          # 1) agents-v* releases sorted ascending by publish time.
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,publishedAt \
+            | python3 -c 'import json,sys; rs=json.load(sys.stdin); vs=sorted((r for r in rs if r["tagName"].startswith("agents-v")), key=lambda r: r["publishedAt"]); print("\n".join(r["tagName"] for r in vs))' > /tmp/agents-tags.txt
+          # 2) Safety guard: tags referenced by the current agents-latest registry
+          #    must never be deleted.
+          PROTECT=""
+          if gh release download agents-latest --repo "$GITHUB_REPOSITORY" --pattern agent-registry.json --dir /tmp/protect --clobber 2>/dev/null; then
+            PROTECT="$(grep -oE 'releases/download/[^/"]+/' /tmp/protect/agent-registry.json | sed 's|releases/download/||; s|/||' | sort -u | tr '\n' ' ')"
+          fi
+          TOTAL="$(wc -l < /tmp/agents-tags.txt)"
+          TO_KEEP="$(( TOTAL - KEEP > 0 ? KEEP : TOTAL ))"
+          KEEP_TAGS="$(tail -n "$TO_KEEP" /tmp/agents-tags.txt)"
+          TO_DELETE="$(comm -23 <(cat /tmp/agents-tags.txt) <(printf '%s\n%s' "$KEEP_TAGS" "$PROTECT" | tr ' ' '\n' | sed '/^$/d' | sort -u))"
+          if [ -z "$TO_DELETE" ]; then
+            echo "No old agents releases to clean up (total $TOTAL, keeping $TO_KEEP)."
+            exit 0
+          fi
+          while IFS= read -r tag; do
+            [ -z "$tag" ] && continue
+            echo "Deleting $tag (release + tag)"
+            gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes || true
+            git tag -d "$tag" 2>/dev/null || true
+            git push origin "refs/tags/$tag" --delete || true
+          done <<< "$TO_DELETE"
