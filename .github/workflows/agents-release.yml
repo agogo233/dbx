@@ -2135,6 +2135,7 @@ jobs:
         run: |
           set -euo pipefail
           KEEP="${KEEP_RELEASES:-2}"
+          KEEP=$(( KEEP < 1 ? 1 : KEEP ))
           # 1) agents-v* releases sorted ascending by publish time.
           gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName,publishedAt \
             | python3 -c 'import json,sys; rs=json.load(sys.stdin); vs=sorted((r for r in rs if r["tagName"].startswith("agents-v")), key=lambda r: r["publishedAt"]); print("\n".join(r["tagName"] for r in vs))' > /tmp/agents-tags.txt
@@ -2147,7 +2148,7 @@ jobs:
           TOTAL="$(wc -l < /tmp/agents-tags.txt)"
           TO_KEEP="$(( TOTAL - KEEP > 0 ? KEEP : TOTAL ))"
           KEEP_TAGS="$(tail -n "$TO_KEEP" /tmp/agents-tags.txt)"
-          TO_DELETE="$(comm -23 <(cat /tmp/agents-tags.txt) <(printf '%s\n%s' "$KEEP_TAGS" "$PROTECT" | tr ' ' '\n' | sed '/^$/d' | sort -u))"
+          TO_DELETE="$(comm -23 <(sort /tmp/agents-tags.txt) <(printf '%s\n%s' "$KEEP_TAGS" "$PROTECT" | tr ' ' '\n' | sed '/^$/d' | sort -u))"
           if [ -z "$TO_DELETE" ]; then
             echo "No old agents releases to clean up (total $TOTAL, keeping $TO_KEEP)."
             exit 0
