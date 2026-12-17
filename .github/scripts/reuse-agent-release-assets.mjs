@@ -14,6 +14,12 @@ const NATIVE_MODULES = new Set(["duckdb", "oracle", "oracle-oci", "xugu", "kingb
 const NATIVE_MODULE_PLATFORMS = {
   "oracle-oci": ["windows-x64"],
 };
+// Modules whose binaries must always be reused/shipped regardless of the
+// desktop target. The SQLite SSH worker runs on the remote SSH host, so its
+// Linux builds are kept even when the release targets Windows only (#8987).
+const FORCE_PLATFORMS = {
+  "sqlite-worker": ["linux-x64", "linux-aarch64"],
+};
 const PLATFORMS = ["macos-aarch64", "macos-x64", "linux-aarch64", "linux-x64", "windows-aarch64", "windows-x64"];
 
 function expectedNativePlatforms(moduleName) {
@@ -72,12 +78,15 @@ export function collectReusableAssetPlan({ registry, release, versions, modules,
     }
 
     const nativePlatforms = Object.keys(driver.native ?? {}).sort();
+    // Some modules publish binaries that must always be reused regardless of the
+    // desktop target (e.g. the SQLite SSH worker keeps its Linux builds, #8987).
+    const effectivePlatforms = [...new Set([...platforms, ...(FORCE_PLATFORMS[moduleName] ?? [])])];
     // The platforms this module is expected to publish in this run. A module
     // may itself publish only a subset (e.g. oracle-oci is Windows x64 only);
     // when the target set excludes all of them, this module is simply skipped.
     const moduleTargets = NATIVE_MODULES.has(moduleName)
-      ? expectedNativePlatforms(moduleName).filter((platform) => platforms.includes(platform))
-      : [...platforms];
+      ? expectedNativePlatforms(moduleName).filter((platform) => effectivePlatforms.includes(platform))
+      : [...effectivePlatforms];
     if (NATIVE_MODULES.has(moduleName)) {
       const missingPlatforms = moduleTargets.filter((platform) => !nativePlatforms.includes(platform));
       if (missingPlatforms.length > 0) {
@@ -87,7 +96,7 @@ export function collectReusableAssetPlan({ registry, release, versions, modules,
 
     // Reuse only the platforms this release actually targets; any extra
     // platforms in the previous release are left behind.
-    const reusableNativePlatforms = nativePlatforms.filter((platform) => platforms.includes(platform));
+    const reusableNativePlatforms = nativePlatforms.filter((platform) => effectivePlatforms.includes(platform));
     for (const platform of reusableNativePlatforms) {
       driverAssets.push({
         ...requireReleaseAsset(assets, driver.native[platform], `${moduleName}/${platform} native package`),
@@ -210,13 +219,16 @@ export function extractReusableDriverPackages({ packagesDir, outputDir, versions
       extracted += 1;
     }
 
+    // Some modules publish binaries that must always be extracted regardless of
+    // the desktop target (e.g. the SQLite SSH worker keeps its Linux builds).
+    const effectivePlatforms = [...new Set([...platforms, ...(FORCE_PLATFORMS[moduleName] ?? [])])];
     // The platforms this module is expected to publish in this run; a subset
     // module whose declared platforms are all excluded is skipped, not failed.
     const moduleTargets = NATIVE_MODULES.has(moduleName)
-      ? expectedNativePlatforms(moduleName).filter((platform) => platforms.includes(platform))
-      : [...platforms];
+      ? expectedNativePlatforms(moduleName).filter((platform) => effectivePlatforms.includes(platform))
+      : [...effectivePlatforms];
     const nativePlatforms = [];
-    for (const platform of platforms) {
+    for (const platform of effectivePlatforms) {
       const nativeName = `dbx-agent-${moduleName}-${releaseVersion}-${platform}.tar.zst`;
       if (!filenames.has(nativeName)) continue;
       nativePlatforms.push(platform);

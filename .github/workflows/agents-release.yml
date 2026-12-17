@@ -10,7 +10,7 @@ on:
         required: true
         type: string
       platforms:
-        description: "Comma-separated target platforms to build and publish (default: all six)"
+        description: "Comma-separated target platforms to build and publish, or 'all' (default: windows-x64)"
         required: false
         type: string
       keep_releases:
@@ -57,10 +57,12 @@ jobs:
           INPUT_PLATFORMS: ${{ inputs.platforms }}
         run: |
           DEFAULT_PLATFORMS="macos-aarch64 macos-x64 linux-aarch64 linux-x64 windows-aarch64 windows-x64"
-          if [ -n "${INPUT_PLATFORMS:-}" ]; then
+          if [ "${INPUT_PLATFORMS:-}" = "all" ]; then
+            PLATFORMS="$DEFAULT_PLATFORMS"
+          elif [ -n "${INPUT_PLATFORMS:-}" ]; then
             PLATFORMS="$(echo "$INPUT_PLATFORMS" | tr ',' ' ')"
           else
-            PLATFORMS="$DEFAULT_PLATFORMS"
+            PLATFORMS="windows-x64"
           fi
           if [ -z "$PLATFORMS" ]; then
             echo "::error::platforms input produced no valid target platforms"
