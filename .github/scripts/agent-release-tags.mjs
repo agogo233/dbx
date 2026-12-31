@@ -13,3 +13,11 @@ export function previousAgentTag(current) {
   if (latest !== current || !current) throw new Error(`Refusing to publish ${current}. Expected the newest agent tag ${latest}.`);
   return previous ?? "";
 }
+
+export function nextAgentTag() {
+  const [latest] = agentReleaseTags();
+  if (!latest) throw new Error("No previous agents-v tag found; pass version explicitly for the first release.");
+  const match = /^agents-v(\d+)\.(\d+)\.(\d+)$/.exec(latest);
+  if (!match) throw new Error(`Agent version '${latest}' is not a patchable semver version.`);
+  return `agents-v${match[1]}.${match[2]}.${Number(match[3]) + 1}`;
+}
