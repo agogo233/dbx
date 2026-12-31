@@ -174,7 +174,13 @@ export function evaluateAgentVersionBump({ versions, prevVersions = versions, ch
     const oldVersion = nextVersions[moduleName] ?? "0.1.0";
     const prevVersion = prevVersions[moduleName] ?? "";
     const manuallyVersioned = manualVersionsChanged && (!prevVersion || prevVersion !== oldVersion);
-    const moduleNeedsBuild = moduleChanged || commonAffectsModule || nativePackagingAffectsModule || manuallyVersioned;
+    // A version difference from the previous release baseline (including a new
+    // module with no previous version) is itself a publish signal: the module
+    // version was synced forward (e.g. by a retried release's sync commit) but
+    // no artifact exists for it yet, so it must be built at the recorded
+    // version rather than reused or re-bumped.
+    const versionChanged = !prevVersion || prevVersion !== oldVersion;
+    const moduleNeedsBuild = moduleChanged || commonAffectsModule || nativePackagingAffectsModule || manuallyVersioned || versionChanged;
 
     if (!moduleNeedsBuild) {
       logs.push(`  ${moduleName}: no changes`);
@@ -188,6 +194,11 @@ export function evaluateAgentVersionBump({ versions, prevVersions = versions, ch
       } else {
         logs.push(`  ${moduleName}: CHANGED, manual version ${prevVersion} -> ${oldVersion}`);
       }
+    } else if (versionChanged) {
+      changedModules.push(moduleName);
+      if (module.javaBuild) javaModules.push(moduleName);
+      if (module.nativeBuild) nativeModules.push(moduleName);
+      logs.push(`  ${moduleName}: CHANGED, version ${prevVersion} -> ${oldVersion}`);
     } else {
       changedModules.push(moduleName);
       if (module.javaBuild) javaModules.push(moduleName);
@@ -226,14 +237,14 @@ function lines(value) {
 
 export function resolveAgentReleaseBaseline({ prevTag, headRef = "HEAD", gitOutput = git }) {
   const allChangedFiles = lines(gitOutput(["diff", "--name-only", `${prevTag}..${headRef}`]));
-  // git log is newest-first, so the first matching version sync is the newest
-  // one. When a release run fails after commit-versions and is retried, later
-  // retries accumulate sync commits on main; the newest sync is the effective
-  // release baseline so prevVersions and the changed-file delta stay relative
-  // to the most recent state instead of the (possibly stale) tag.
   const versionCommits = lines(gitOutput(["log", "--ancestry-path", "--format=%H%x09%s", `${prevTag}..${headRef}`, "--", VERSIONS_PATH]));
 
-  let syncCommit = "";
+  // Collect every matching version sync. The first is the release baseline:
+  // its versions.json reflects the previous published state (the reused
+  // artifacts for PREV_TAG are validated against it). The newest is where the
+  // incremental change delta starts, so a retry after a failed release does
+  // not re-bump changes already absorbed by a newer sync commit.
+  const syncCommits = [];
   for (const entry of versionCommits) {
     const separator = entry.indexOf("\t");
     if (separator < 0 || entry.slice(separator + 1) !== VERSION_SYNC_SUBJECT) continue;
@@ -243,19 +254,19 @@ export function resolveAgentReleaseBaseline({ prevTag, headRef = "HEAD", gitOutp
     if (changedPaths.length !== 1 || changedPaths[0] !== VERSIONS_PATH) continue;
 
     JSON.parse(gitOutput(["show", `${commit}:${VERSIONS_PATH}`]));
-    syncCommit = commit;
-    break;
+    syncCommits.push(commit);
   }
 
-  const versionsRef = syncCommit || prevTag;
+  const versionsRef = prevTag;
+  const newestSync = syncCommits[0] || "";
   const versions = JSON.parse(gitOutput(["show", `${versionsRef}:${VERSIONS_PATH}`]));
-  const versionsChangedAfterSync = syncCommit ? lines(gitOutput(["log", "--format=%H", `${syncCommit}..${headRef}`, "--", VERSIONS_PATH])).length > 0 : false;
-  const changedFiles = lines(gitOutput(["diff", "--name-only", `${versionsRef}..${headRef}`]));
+  const versionsChangedAfterSync = newestSync ? lines(gitOutput(["log", "--format=%H", `${newestSync}..${headRef}`, "--", VERSIONS_PATH])).length > 0 : false;
+  const changedFiles = lines(gitOutput(["diff", "--name-only", `${newestSync || prevTag}..${headRef}`]));
 
   return {
     prevTag,
     versionsRef,
-    syncCommit,
+    syncCommit: newestSync,
     versions,
     changedFiles,
     allChangedFiles,
