@@ -282,7 +282,7 @@ test("rebuilds every module at its current version when the previous release is 
   assert.deepEqual(result.reusedModules, []);
 });
 
-test("uses the first post-tag version sync as the effective release baseline", () => {
+test("uses the newest post-tag version sync as the effective release baseline", () => {
   const repository = createRepository({ kingbase: "0.1.0" });
   git(repository, ["tag", "agents-v0.2.72"]);
 
@@ -330,6 +330,41 @@ test("keeps versions.json publish-relevant when it changes after the sync commit
   assert.equal(baseline.versionsChangedAfterSync, true);
   assert.deepEqual(baseline.versions, { duckdb: "0.1.1" });
   assert.deepEqual(baseline.changedFiles, ["agents/versions.json"]);
+});
+
+test("uses the newest version sync as the baseline after accumulated retries", () => {
+  const repository = createRepository({ kingbase: "0.1.0" });
+  git(repository, ["tag", "agents-v0.2.72"]);
+
+  writeVersions(repository, { kingbase: "0.1.1" });
+  commitAll(repository, "chore: bump module versions [skip ci]");
+  const firstSync = git(repository, ["rev-parse", "HEAD"]);
+
+  writeFileSync(join(repository, "agents/drivers/kingbase-go/kingbase_metadata.go"), "package main\n\nconst first = true\n");
+  commitAll(repository, "feat(kingbase): first retry change");
+  writeVersions(repository, { kingbase: "0.1.2" });
+  commitAll(repository, "chore: bump module versions [skip ci]");
+  const newestSync = git(repository, ["rev-parse", "HEAD"]);
+
+  const baseline = resolveAgentReleaseBaseline({
+    prevTag: "agents-v0.2.72",
+    gitOutput: (args) => git(repository, args),
+  });
+
+  assert.equal(baseline.syncCommit, newestSync);
+  assert.notEqual(baseline.syncCommit, firstSync);
+  assert.deepEqual(baseline.versions, { kingbase: "0.1.2" });
+  assert.deepEqual(baseline.changedFiles, []);
+
+  const result = evaluateAgentVersionBump({
+    versions: { kingbase: "0.1.2" },
+    prevVersions: baseline.versions,
+    changedFiles: baseline.changedFiles,
+    moduleExists: (path) => path === "agents/drivers/kingbase-go",
+    readModuleFile: () => "",
+  });
+  assert.equal(result.versions.kingbase, "0.1.2");
+  assert.deepEqual(result.changedModules, []);
 });
 
 function createRepository(versions) {

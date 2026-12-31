@@ -226,7 +226,12 @@ function lines(value) {
 
 export function resolveAgentReleaseBaseline({ prevTag, headRef = "HEAD", gitOutput = git }) {
   const allChangedFiles = lines(gitOutput(["diff", "--name-only", `${prevTag}..${headRef}`]));
-  const versionCommits = lines(gitOutput(["log", "--reverse", "--ancestry-path", "--format=%H%x09%s", `${prevTag}..${headRef}`, "--", VERSIONS_PATH]));
+  // git log is newest-first, so the first matching version sync is the newest
+  // one. When a release run fails after commit-versions and is retried, later
+  // retries accumulate sync commits on main; the newest sync is the effective
+  // release baseline so prevVersions and the changed-file delta stay relative
+  // to the most recent state instead of the (possibly stale) tag.
+  const versionCommits = lines(gitOutput(["log", "--ancestry-path", "--format=%H%x09%s", `${prevTag}..${headRef}`, "--", VERSIONS_PATH]));
 
   let syncCommit = "";
   for (const entry of versionCommits) {
@@ -245,7 +250,7 @@ export function resolveAgentReleaseBaseline({ prevTag, headRef = "HEAD", gitOutp
   const versionsRef = syncCommit || prevTag;
   const versions = JSON.parse(gitOutput(["show", `${versionsRef}:${VERSIONS_PATH}`]));
   const versionsChangedAfterSync = syncCommit ? lines(gitOutput(["log", "--format=%H", `${syncCommit}..${headRef}`, "--", VERSIONS_PATH])).length > 0 : false;
-  const changedFiles = syncCommit && !versionsChangedAfterSync ? allChangedFiles.filter((file) => file !== VERSIONS_PATH) : allChangedFiles;
+  const changedFiles = lines(gitOutput(["diff", "--name-only", `${versionsRef}..${headRef}`]));
 
   return {
     prevTag,
