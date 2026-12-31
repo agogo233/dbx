@@ -55,8 +55,8 @@ jobs:
       matrix_tdengine: ${{ steps.platforms-step.outputs.matrix_tdengine }}
       matrix_cnosdb: ${{ steps.platforms-step.outputs.matrix_cnosdb }}
     steps:
-      - name: Reject recovery outside upstream agent tags
-        if: github.event_name == 'workflow_dispatch' && (github.repository != 't8y2/dbx' || github.ref_type != 'tag' || !startsWith(github.ref_name, 'agents-v'))
+      - name: Reject recovery outside agent tags
+        if: github.event_name == 'workflow_dispatch' && inputs.version == '' && (github.ref_type != 'tag' || !startsWith(github.ref_name, 'agents-v'))
         run: exit 1
       - uses: actions/checkout@v7
         with:
