@@ -9,7 +9,14 @@ import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const DEFAULT_ASSET_MANIFEST = join(REPO_ROOT, "apps/desktop/src/lib/database/managedJdbcAssets.json");
-const PLATFORMS = ["macos-aarch64", "macos-x64", "linux-x64", "linux-aarch64", "windows-x64", "windows-aarch64"];
+const ALL_PLATFORMS = ["macos-aarch64", "macos-x64", "linux-x64", "linux-aarch64", "windows-x64", "windows-aarch64"];
+// The release job builds offline ZIPs only for its target platform subset, so
+// verify only the platforms that were actually built. A space/comma-separated
+// subset is passed via PLATFORMS; without it, all six platforms are checked.
+const PLATFORMS = (process.env.PLATFORMS || ALL_PLATFORMS.join(" ")).split(/[\s,]+/).filter(Boolean);
+if (PLATFORMS.length === 0) {
+  throw new Error("PLATFORMS produced no valid platforms");
+}
 
 function fail(message) {
   throw new Error(message);
