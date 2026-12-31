@@ -463,29 +463,34 @@ test("defaults update notifications to disabled", () => {
   assert.equal(normalizeEditorSettings({}).autoUpdateJdbc, false);
   assert.equal(normalizeEditorSettings({}).autoUpdateMcp, false);
   assert.equal(normalizeEditorSettings({}).autoUpdatePlugins, false);
+  assert.equal(normalizeEditorSettings({}).driverUpdateNotificationsEnabled, false);
   assert.equal(normalizeEditorSettings({ updateNotificationsEnabled: false } as any).updateNotificationsEnabled, false);
   assert.equal(normalizeEditorSettings({ updateNotificationsEnabled: false } as any).autoUpdateApp, false);
   assert.equal(normalizeEditorSettings({ updateNotificationsEnabled: false } as any).autoUpdateDrivers, false);
   assert.equal(normalizeEditorSettings({ updateNotificationsEnabled: false } as any).autoUpdateJdbc, false);
   assert.equal(normalizeEditorSettings({ updateNotificationsEnabled: false } as any).autoUpdateMcp, false);
   assert.equal(normalizeEditorSettings({ updateNotificationsEnabled: false } as any).autoUpdatePlugins, false);
+  assert.equal(normalizeEditorSettings({ updateNotificationsEnabled: false } as any).driverUpdateNotificationsEnabled, false);
   assert.equal(normalizeEditorSettings({ autoDownloadUpdates: false }).autoUpdateApp, false);
   assert.equal(normalizeEditorSettings({ autoDownloadUpdates: false }).autoUpdateDrivers, false);
   assert.equal(normalizeEditorSettings({ autoDownloadUpdates: false }).autoUpdateJdbc, false);
   assert.equal(normalizeEditorSettings({ autoDownloadUpdates: false }).autoUpdateMcp, false);
   assert.equal(normalizeEditorSettings({ autoDownloadUpdates: false }).autoUpdatePlugins, false);
+  assert.equal(normalizeEditorSettings({ autoDownloadUpdates: false }).driverUpdateNotificationsEnabled, false);
   assert.equal(normalizeEditorSettings({ autoUpdateApp: false }).updateNotificationsEnabled, false);
   assert.equal(normalizeEditorSettings({ autoUpdateApp: false }).autoUpdateApp, false);
   assert.equal(normalizeEditorSettings({ autoUpdateApp: false }).autoUpdateDrivers, false);
   assert.equal(normalizeEditorSettings({ autoUpdateApp: false }).autoUpdateJdbc, false);
   assert.equal(normalizeEditorSettings({ autoUpdateApp: false }).autoUpdateMcp, false);
   assert.equal(normalizeEditorSettings({ autoUpdateApp: false }).autoUpdatePlugins, false);
+  assert.equal(normalizeEditorSettings({ autoUpdateApp: false }).driverUpdateNotificationsEnabled, false);
 });
 
 test("centralized automatic updates default off; pre-migration users are disabled and post-migration choices persist", () => {
   const migrated = normalizeEditorSettings({
     updateNotificationsEnabled: true,
     autoUpdateApp: true,
+    driverUpdateNotificationsEnabled: true,
     autoUpdateDrivers: true,
     autoUpdateJdbc: true,
     autoUpdateMcp: true,
@@ -495,18 +500,20 @@ test("centralized automatic updates default off; pre-migration users are disable
   assert.deepEqual(
     {
       app: migrated.autoUpdateApp,
+      driverNotifications: migrated.driverUpdateNotificationsEnabled,
       drivers: migrated.autoUpdateDrivers,
       jdbc: migrated.autoUpdateJdbc,
       mcp: migrated.autoUpdateMcp,
       plugins: migrated.autoUpdatePlugins,
     },
-    { app: false, drivers: false, jdbc: false, mcp: false, plugins: false },
+    { app: false, driverNotifications: false, drivers: false, jdbc: false, mcp: false, plugins: false },
   );
 
   const explicitlyConfigured = normalizeEditorSettings({
     updateDisabledMigrationVersion: UPDATE_DISABLED_MIGRATION_VERSION,
     updateNotificationsEnabled: false,
     autoUpdateApp: true,
+    driverUpdateNotificationsEnabled: true,
     autoUpdateDrivers: false,
     autoUpdateJdbc: false,
     autoUpdateMcp: false,
@@ -515,12 +522,13 @@ test("centralized automatic updates default off; pre-migration users are disable
   assert.deepEqual(
     {
       app: explicitlyConfigured.autoUpdateApp,
+      driverNotifications: explicitlyConfigured.driverUpdateNotificationsEnabled,
       drivers: explicitlyConfigured.autoUpdateDrivers,
       jdbc: explicitlyConfigured.autoUpdateJdbc,
       mcp: explicitlyConfigured.autoUpdateMcp,
       plugins: explicitlyConfigured.autoUpdatePlugins,
     },
-    { app: true, drivers: false, jdbc: false, mcp: false, plugins: true },
+    { app: true, driverNotifications: true, drivers: false, jdbc: false, mcp: false, plugins: true },
   );
 });
 
