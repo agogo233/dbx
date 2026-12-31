@@ -21,7 +21,7 @@ ALL_PLATFORMS = [
     "windows-x64",
 ]
 
-DUCKDB = [
+_DUCKDB_PLATFORMS = [
     {"runner": "macos-latest", "target": "aarch64-apple-darwin", "platform": "macos-aarch64", "extension": ""},
     {"runner": "macos-15-intel", "target": "x86_64-apple-darwin", "platform": "macos-x64", "extension": ""},
     {
@@ -40,6 +40,14 @@ DUCKDB = [
     },
     {"runner": "windows-2022", "target": "aarch64-pc-windows-msvc", "platform": "windows-aarch64", "extension": ".exe"},
     {"runner": "windows-2022", "target": "x86_64-win7-windows-msvc", "platform": "windows-x64", "extension": ".exe", "win7": True},
+]
+
+# duckdb is the default engine (1.5.6); duckdb-2 ships DuckDB 2.0.1 for opt-in
+# use. Both variants are built for every targeted platform.
+DUCKDB = [
+    {**row, "variant": variant}
+    for variant in ("duckdb", "duckdb-2")
+    for row in _DUCKDB_PLATFORMS
 ]
 
 SQLITE_WORKER = [

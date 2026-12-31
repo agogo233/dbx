@@ -220,7 +220,19 @@ function resolveProjectionColumnToSource(databaseType: string, column: EditableQ
  * columns, or a star whose source table is unknown. Consumers must show no
  * comment for such columns rather than guessing.
  */
-export function resolveSourceColumnsByOrdinal(databaseType: string, analysis: EditableQueryInfo, tableSources: Array<{ source: EditableQuerySource; columns: readonly { name: string }[] }>, columnCount: number): Array<ResolvedSourceColumnRef | undefined> {
+export function resolveSourceColumnsByOrdinal(databaseType: string, analysis: EditableQueryInfo, tableSources: Array<{ source: EditableQuerySource; columns: readonly { name: string }[] }>, resultColumns: number | readonly string[]): Array<ResolvedSourceColumnRef | undefined> {
+  // For a single-table SELECT *, labels are physical names. MySQL-compatible
+  // servers can return table metadata in a different order or include hidden
+  // columns. Never assign a missing label the metadata at the same position.
+  const single = tableSources.length === 1 ? tableSources[0] : undefined;
+  if (analysis.selectStar && single && typeof resultColumns !== "number") {
+    const names = single.columns.map((column) => column.name);
+    return resultColumns.map((label) => {
+      const sourceColumn = resolveMetadataColumnName(databaseType, label, undefined, names);
+      return sourceColumn ? { sourceKey: single.source.key, sourceColumn } : undefined;
+    });
+  }
+  const columnCount = typeof resultColumns === "number" ? resultColumns : resultColumns.length;
   const expanded = expandProjectionColumnsForSources(analysis, tableSources);
   const resolved: Array<ResolvedSourceColumnRef | undefined> = [];
   for (let index = 0; index < columnCount; index++) {
@@ -609,8 +621,10 @@ function hasBalancedExpressionDelimiters(expression: string): boolean {
   return depth === 0 && quote === null;
 }
 
-function isReservedImplicitAlias(alias: string): boolean {
-  return new Set(["ALL", "AND", "AS", "ASC", "BETWEEN", "CASE", "COLLATE", "DESC", "DISTINCT", "ELSE", "END", "FALSE", "FROM", "IN", "IS", "LIKE", "LIMIT", "NOT", "NULL", "OFFSET", "OR", "ORDER", "THEN", "TRUE", "WHEN", "WHERE", "XOR"]).has(alias.toUpperCase());
+const reservedImplicitAliases = new Set(["ALL", "AND", "AS", "ASC", "BETWEEN", "CASE", "COLLATE", "DESC", "DISTINCT", "ELSE", "END", "FALSE", "FROM", "IN", "IS", "LIKE", "LIMIT", "NOT", "NULL", "OFFSET", "OR", "ORDER", "THEN", "TRUE", "WHEN", "WHERE", "XOR"]);
+
+export function isReservedImplicitAlias(alias: string): boolean {
+  return reservedImplicitAliases.has(alias.toUpperCase());
 }
 
 function parseColumnAlias(rest: string): { value: string; quoted: boolean } | undefined | null {
